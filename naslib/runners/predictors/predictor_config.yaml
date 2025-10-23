@@ -11,19 +11,19 @@ search_space: nasbench201
 # nasbench201 datasets: cifar10, cifar100, ImageNet16-120
 # transbench101 datasets: class_scene, class_object,
 # jigsaw, room_layout, segmentsemantic, normal, autoencoder
-dataset: cifar10
+dataset: ImageNet16-120
 
 # one of the 31 predictors in benchmarks/predictors/runner.py
-predictor: synflow
+predictor: gp_heat
 
 # 0: mutation-based, or 1: uniformly random, train/test sets
 uniform_random: 1
 
 # test set size
-test_size: 2
+test_size: 100
 
 # size of the training set (used by model-based predictors)
-train_size_single: 3
+train_size_single: 100
 train_size_list: [5, 8, 14, 24, 42, 71, 121, 205]
 
 # num. epochs to train the test set arches (used by learning curve methods)
@@ -38,7 +38,7 @@ max_hpo_time: 0
 
 # load the hyperparams from the specified file.
 # otherwise, set to None or False
-hparams_from_file: predictor_hpo_configs/hpo_config_1.json
+hparams_from_file: None
 
 # random seed
 seed: 1000
@@ -51,3 +51,20 @@ search:
   cutout_length: 16
   cutout_prob: 1.0
   train_portion: 0.7
+
+# GP hyperparameters
+gp_heat:
+  n_approx: 200
+  projected: true
+  kappa: 1.0
+  sigma: 1.0
+  num_steps: 200
+  optimize_gp_hyper: true
+  learn_kappa: true
+gpwl:
+  h: auto
+  kernel_type: wloa
+  num_steps: 200
+  optimize_gp_hyper: true
+
+debug: true

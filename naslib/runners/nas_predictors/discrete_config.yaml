@@ -6,21 +6,21 @@ out_dir: run
 
 search:
   checkpoint_freq: 1000
-  epochs: 100
+  epochs: 160
   fidelity: -1
 
-  predictor_type: var_sparse_gp
+  predictor_type: gp_heat
   num_init: 10  
-  k: 10
+  k: 5
 
   # BANANAS
-  num_ensemble: 3
-  acq_fn_type: its
-  acq_fn_optimization: random_sampling
+  num_ensemble: 1
+  acq_fn_type: ei
+  acq_fn_optimization: mutation
   encoding_type: adjacency_one_hot
-  num_arches_to_mutate: 2
+  num_arches_to_mutate: 10
   max_mutations: 1
-  num_candidates: 20
+  num_candidates: 200
   
   # jacov data loader
   batch_size: 256
@@ -34,3 +34,20 @@ search:
   debug_predictor: False
   sample_size: 10
   population_size: 30
+
+# GP hyperparameters
+gp_heat:
+  n_approx: 100
+  projected: true
+  kappa: 1.5
+  sigma: 1.0
+  num_steps: 200
+  optimize_gp_hyper: true
+  learn_kappa: false
+gpwl:
+  h: auto
+  kernel_type: wloa
+  num_steps: 200
+  optimize_gp_hyper: true
+
+debug: true

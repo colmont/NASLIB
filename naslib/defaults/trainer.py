@@ -32,7 +32,7 @@ class Trainer(object):
     required logic.
     """
 
-    def __init__(self, optimizer, config, lightweight_output=False):
+    def __init__(self, optimizer, config, tracker=None, lightweight_output=False):
         """
         Initializes the trainer.
 
@@ -43,6 +43,7 @@ class Trainer(object):
         """
         self.optimizer = optimizer
         self.config = config
+        self.tracker = tracker
         self.epochs = self.config.search.epochs
         self.lightweight_output = lightweight_output
 
@@ -190,7 +191,16 @@ class Trainer(object):
                 self.train_top1.avg = train_acc
                 self.val_top1.avg = valid_acc
 
-            self.periodic_checkpointer.step(e)
+                if self.tracker is not None:
+                    metrics = {
+                        "epochs": e+1,
+                        "lowest_train_acc": 100.0-max(self.search_trajectory.train_acc),
+                        "lowest_valid_acc": 100.0-max(self.search_trajectory.valid_acc),
+                        "lowest_test_acc": 100.0-max(self.search_trajectory.test_acc)
+                    }
+                    self.tracker.log(metrics)
+
+            # self.periodic_checkpointer.step(e)  # takes up too much space
 
             anytime_results = self.optimizer.test_statistics()
             # if anytime_results:

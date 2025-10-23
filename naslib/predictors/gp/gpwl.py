@@ -46,12 +46,12 @@ def _compute_pd_inverse(K, jitter=1e-5):
     # assert isinstance(jitter, float) or jitter.ndim == 0, 'only homoscedastic noise variance is allowed here!'
     is_successful = False
     fail_count = 0
-    max_fail = 3
+    max_fail = 5  # upped from 3 to 5 to avoid numerical issues
     while fail_count < max_fail and not is_successful:
         try:
             jitter_diag = jitter * torch.eye(n, device=K.device) * 10 ** fail_count
             K_ = K + jitter_diag
-            Kc = torch.cholesky(K_)
+            Kc = torch.linalg.cholesky(K_)
             is_successful = True
         except RuntimeError:
             fail_count += 1
@@ -122,47 +122,27 @@ class GraphGP:
         # only applicable for the DARTS search space, where we optimise two graphs jointly.
         self.gkernel_reduce = None
 
-        # sometimes (especially for NAS-Bench-201), we can have invalid graphs with all nodes being pruned. Remove
-        # these graphs at training time.
-        if self.space == "nasbench301" or self.space == "darts":
-            # For NAS-Bench-301 or DARTS search space, we need to search for 2 cells (normal and reduction simultaneously)
-            valid_indices = [
-                i
-                for i in range(len(xtrain[0]))
-                if len(xtrain[0][i]) and len(xtrain[1][i])
-            ]
-            self.x = np.array(xtrain)[:, valid_indices]
-            # self.x = [xtrain[i] for i in valid_indices]
-            self.xtrain_converted = [
-                list(
-                    graph_from_networkx(
-                        self.x[0],
-                        node_label,
-                    )
-                ),
-                list(
-                    graph_from_networkx(
-                        self.x[1],
-                        node_label,
-                    )
-                ),
-            ]
-
-        else:
-            valid_indices = [i for i in range(len(xtrain)) if len(xtrain[i])]
-            self.x = np.array([xtrain[i] for i in valid_indices])
-            self.xtrain_converted = list(
-                graph_from_networkx(
-                    self.x,
-                    node_label,
-                )
+        # TODO: I have removed the filtering of invalides architectures here. However, this may cause
+        # datasets other than NAS-Bench-101/102 to fail.
+        
+        # hacky solution for this issue:
+        # https://stackoverflow.com/questions/75107506/numpy-wrongly-converts-networkx-graphs-to-array
+        self.x = np.empty(len(xtrain), dtype=object)
+        for i in range(len(xtrain)):
+            self.x[i] = xtrain[i]
+        self.xtrain_converted = list(
+            graph_from_networkx(
+                self.x,
+                node_label,
             )
+        )
 
-        ytrain = np.array(ytrain)[valid_indices]
+        ytrain = np.array(ytrain)
         self.y_ = deepcopy(
             torch.tensor(ytrain, dtype=torch.float32),
         )
         self.y, self.y_mean, self.y_std = _normalize(deepcopy(self.y_))
+
         # number of steps of training
         self.num_steps = num_steps
 
@@ -183,33 +163,8 @@ class GraphGP:
         if self.K_i is None:
             raise ValueError("The GraphGP model has not been fit!")
 
-        # At testing time, similarly we first inspect to see whether there are invalid graphs
-        if self.space == "nasbench301" or self.space == "darts":
-            invalid_indices = [
-                i
-                for i in range(len(Xnew[0]))
-                if len(Xnew[0][i]) == 0 or len(Xnew[1][i]) == 0
-            ]
-        else:
-            nnodes = np.array([len(x) for x in Xnew])
-            invalid_indices = np.argwhere(nnodes == 0)
-
-        # replace the invalid indices with something valid
-        patience = 100
-        for i in range(len(Xnew)):
-            if i in invalid_indices:
-                patience -= 1
-                continue
-            break
-        if patience < 0:
-            # All architectures are invalid!
-            return torch.zeros(len(Xnew)), torch.zeros(len(Xnew))
-        for j in invalid_indices:
-            if self.space == "nasbench301" or self.space == "darts":
-                Xnew[0][int(j)] = Xnew[0][i]
-                Xnew[1][int(j)] = Xnew[1][i]
-            else:
-                Xnew[int(j)] = Xnew[i]
+        # TODO: I have removed the filtering of invalides architectures here. However, this may cause
+        # datasets other than NAS-Bench-101/102 to fail.
 
         if self.space == "nasbench301" or self.space == "darts":
             Xnew_T = np.array(Xnew)
@@ -273,13 +228,6 @@ class GraphGP:
         cov_s = std_s ** 2
         if not full_cov:
             cov_s = torch.diag(cov_s)
-        # replace the invalid architectures with zeros
-        mu_s[torch.tensor(invalid_indices, dtype=torch.long)] = torch.tensor(
-            0.0, dtype=torch.float32
-        )
-        cov_s[torch.tensor(invalid_indices, dtype=torch.long)] = torch.tensor(
-            0.0, dtype=torch.float32
-        )
         return mu_s, cov_s
 
     def fit(self):
@@ -425,8 +373,9 @@ class GPWLPredictor(BaseGPModel):
         X_test = self._convert_data(input_data)
         mean, cov = self.model.forward(X_test, full_cov=True)
         mean = mean.cpu().detach().numpy()
+        cov = cov.cpu().detach().numpy()
         mean = _untransform(mean)
-        return mean
+        return mean, cov
 
     def fit(self, xtrain, ytrain, train_info=None, params=None, **kwargs):
         # if not isinstance(xtrain[0], nx.DiGraph):
@@ -452,4 +401,9 @@ class GPWLPredictor(BaseGPModel):
 
     def query(self, xtest, info=None):
         """alias for predict"""
-        return self.predict(xtest)
+        mean, cov = self.predict(xtest)
+        return mean
+
+    def query_with_cov(self, xtest, info=None):
+        mean, cov = self.predict(xtest)
+        return mean, cov

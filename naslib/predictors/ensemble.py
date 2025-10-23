@@ -13,6 +13,7 @@ from naslib.predictors.gp import (
     SparseGPPredictor,
     VarSparseGPPredictor,
     GPWLPredictor,
+    GPHeatPredictor
 )
 from naslib.predictors.omni_ngb import OmniNGBPredictor
 from naslib.predictors.omni_seminas import OmniSemiNASPredictor
@@ -65,11 +66,22 @@ class Ensemble(Predictor):
             ),
             "gcn": GCNPredictor(ss_type=self.ss_type, encoding_type=EncodingType.GCN),
             "gp": GPPredictor(ss_type=self.ss_type, encoding_type=EncodingType.ADJACENCY_ONE_HOT),
+            "gp_heat": GPHeatPredictor(
+                ss_type=self.ss_type,
+                optimize_gp_hyper=self.config.gp_heat.optimize_gp_hyper,
+                projected=self.config.gp_heat.projected,
+                num_steps=self.config.gp_heat.num_steps,
+                sigma=self.config.gp_heat.sigma,
+                kappa=self.config.gp_heat.kappa,
+                n_approx=self.config.gp_heat.n_approx,
+                learn_kappa=self.config.gp_heat.learn_kappa,
+            ),
             "gpwl": GPWLPredictor(
                 ss_type=self.ss_type,
-                kernel_type="wloa",
-                optimize_gp_hyper=True,
-                h="auto",
+                kernel_type=self.config.gpwl.kernel_type,
+                optimize_gp_hyper=self.config.gpwl.optimize_gp_hyper,
+                h=self.config.gpwl.h,
+                num_steps=self.config.gpwl.num_steps,
             ),
             "mlp": MLPPredictor(
                 ss_type=self.ss_type, encoding_type=EncodingType.ADJACENCY_ONE_HOT
@@ -157,11 +169,17 @@ class Ensemble(Predictor):
 
     def query(self, xtest, info=None):
         predictions = []
+        COV_MODE = isinstance(self.ensemble[0], (GPHeatPredictor, GPWLPredictor))
         for i in range(self.num_ensemble):
-            prediction = self.ensemble[i].query(xtest, info)
+            if COV_MODE:
+                mean, std = self.ensemble[i].query_with_cov(xtest, info)
+                mean, std = np.squeeze(mean), np.squeeze(std)
+                prediction = (mean, std)
+            else:
+                prediction = self.ensemble[i].query(xtest, info)
             predictions.append(prediction)
 
-        return np.array(predictions)
+        return predictions if COV_MODE else np.array(predictions)
 
     def set_hyperparams(self, params):
         if self.ensemble is None:

@@ -3,6 +3,7 @@ import torch
 from naslib.optimizers.core.metaclasses import MetaOptimizer
 from naslib.search_spaces.core.query_metrics import Metric
 from naslib.search_spaces.core.graph import Graph
+from naslib.predictors.gp.gpwl_utils.convert import convert_n201_arch_to_graph
 
 from fvcore.common.config import CfgNode
 
@@ -47,19 +48,35 @@ class RandomSearch(MetaOptimizer):
         """
         Sample a new architecture to train.
         """
-
-        model = torch.nn.Module()
-        model.arch = self.search_space.clone()
-        model.arch.sample_random_architecture(dataset_api=self.dataset_api)
-        model.accuracy = model.arch.query(
-            self.performance_metric,
-            self.dataset,
-            epoch=self.fidelity,
-            dataset_api=self.dataset_api,
-        )
-
-        self.sampled_archs.append(model)
-        self._update_history(model)
+        not_found = True
+        while not_found:
+            model = torch.nn.Module()
+            model.arch = self.search_space.clone()
+            model.arch.sample_random_architecture(dataset_api=self.dataset_api)
+            if self.search_space.space_name == "nasbench201":
+                converted_arch = convert_n201_arch_to_graph(model.arch)
+                if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                    continue
+                else: #FIXME: possibly infinite loop (though highly unlikely)
+                    model.accuracy = model.arch.query(
+                        self.performance_metric,
+                        self.dataset,
+                        epoch=self.fidelity,
+                        dataset_api=self.dataset_api,
+                    )
+                    self.sampled_archs.append(model)
+                    self._update_history(model)
+                    not_found = False
+            else:
+                model.accuracy = model.arch.query(
+                    self.performance_metric,
+                    self.dataset,
+                    # epoch=self.fidelity,
+                    dataset_api=self.dataset_api,
+                )
+                self.sampled_archs.append(model)
+                self._update_history(model)
+                not_found = False
 
     def _update_history(self, child):
         if len(self.history) < 100:

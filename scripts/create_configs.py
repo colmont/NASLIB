@@ -299,6 +299,7 @@ def main(args):
                 "fidelity_single": args.fidelity_single,
                 "fidelity_list": fidelity_list,
                 "max_hpo_time": args.max_hpo_time,
+                "hparams_from_file": None,
             }
 
             with open(folder + f"/config_{args.predictor}_{i}.yaml", "w") as fh:

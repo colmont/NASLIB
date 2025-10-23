@@ -185,36 +185,40 @@ def get_config_from_args(args=None, config_type="nas"):
         args: args from a different argument parser than the default one.
     """
 
-    if args is None:
-        args = parse_args()
-    logger.info("Command line args: {}".format(args))
+    #TODO: add Hydra to all runners, currently this only works for predictors and nas_predictors
 
-    if args.config_file is None:
-        config = load_default_config(config_type=config_type)
-    else:
-        config = load_config(path=args.config_file)
+    # if args is None:
+    #     args = parse_args()
+    # logger.info("Command line args: {}".format(args))
 
-    # Override file args with ones from command line
-    try:
-        for arg, value in pairwise(args.opts):
-            if "." in arg:
-                arg1, arg2 = arg.split(".")
-                config[arg1][arg2] = type(config[arg1][arg2])(value)
-            else:
-                config[arg] = type(config[arg])(
-                    value) if arg in config else eval(value)
+    # if args.config_file is None:
+    #     config = load_default_config(config_type=config_type)
+    # else:
+    #     config = load_config(path=args.config_file)
 
-        config.eval_only = args.eval_only
-        config.resume = args.resume
-        config.model_path = args.model_path
+    # # Override file args with ones from command line
+    # try:
+    #     for arg, value in pairwise(args.opts):
+    #         if "." in arg:
+    #             arg1, arg2 = arg.split(".")
+    #             config[arg1][arg2] = type(config[arg1][arg2])(value)
+    #         else:
+    #             config[arg] = type(config[arg])(
+    #                 value) if arg in config else eval(value)
 
-        # load config file
-        config.set_new_allowed(True)
-        config.merge_from_list(args.opts)
+    #     config.eval_only = args.eval_only
+    #     config.resume = args.resume
+    #     config.model_path = args.model_path
 
-    except AttributeError:
-        for arg, value in pairwise(args):
-            config[arg] = value
+    #     # load config file
+    #     config.set_new_allowed(True)
+    #     config.merge_from_list(args.opts)
+
+    # except AttributeError:
+    #     for arg, value in pairwise(args):
+    #         config[arg] = value
+
+    config = args
 
     # prepare the output directories
     if config_type == "nas":
@@ -247,7 +251,7 @@ def get_config_from_args(args=None, config_type="nas"):
         )
 
     elif config_type == "predictor":
-        config.search.seed = config.seed
+        # config.search.seed = config.seed
         if config.predictor == "lcsvr" and config.experiment_type == "vary_train_size":
             config.save = "{}/{}/{}/{}_train/{}".format(
                 config.out_dir,

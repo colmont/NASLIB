@@ -12,6 +12,7 @@ from naslib.optimizers.discrete.bananas.acquisition_functions import (
 from naslib.predictors.ensemble import Ensemble
 from naslib.predictors.zerocost import ZeroCost
 from naslib.predictors.utils.encodings import encode_spec
+from naslib.predictors.gp.gpwl_utils.convert import convert_n201_arch_to_graph
 
 from naslib.search_spaces.core.query_metrics import Metric
 
@@ -60,9 +61,6 @@ class Bananas(MetaOptimizer):
             config.search, 'zc_names') else None
         self.zc_only = config.search.zc_only if hasattr(
             config.search, 'zc_only') else False
-        
-        self.load_labeled = config.search.load_labeled if hasattr(
-            config.search, 'load_labeled') else False
 
     def adapt_search_space(self, search_space, scope=None, dataset_api=None):
         assert (
@@ -119,16 +117,25 @@ class Bananas(MetaOptimizer):
         self._update_history(model)
 
     def _sample_new_model(self):
-        model = torch.nn.Module()
-        model.arch = self.search_space.clone()
-        model.arch.sample_random_architecture(
-            dataset_api=self.dataset_api, load_labeled=self.load_labeled)
-        model.arch_hash = model.arch.get_hash()
-        
-        if self.search_space.instantiate_model == True:
-            model.arch.parse()
+        while True:
+            # randomly sample model
+            model = torch.nn.Module()
+            model.arch = self.search_space.clone()
+            model.arch.sample_random_architecture(
+                dataset_api=self.dataset_api, load_labeled=self.use_zc_api)
+            model.arch_hash = model.arch.get_hash()
+            if self.search_space.instantiate_model == True:
+                model.arch.parse()
 
-        return model
+            # filter for invalid nb201 graphs (no nodes or edges)
+            if self.search_space.space_name == "nasbench201":
+                converted_arch = convert_n201_arch_to_graph(model.arch)
+                if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                    continue
+                else:
+                    return model  #FIXME: possibly infinite loop (though highly unlikely)
+            else:
+                return model
 
     def _get_train(self):
         xtrain = [m.arch for m in self.train_data]
@@ -149,10 +156,19 @@ class Bananas(MetaOptimizer):
         # optimize the acquisition function to output k new architectures
         candidates = []
         if self.acq_fn_optimization == 'random_sampling':
-
-            for _ in range(self.num_candidates):
+            while len(candidates) < self.num_candidates:
                 # self.search_space.sample_random_architecture(dataset_api=self.dataset_api, load_labeled=self.sample_from_zc_api) # FIXME extend to Zero Cost case
+                
+                # generate candidate through random sampling
                 model = self._sample_new_model()
+
+                # filter for invalid nb201 graphs (no nodes or edges)
+                if self.search_space.space_name == "nasbench201": 
+                    converted_arch = convert_n201_arch_to_graph(model.arch)
+                    if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                        continue
+                
+                # append model (with associated accuracy)
                 model.accuracy = model.arch.query(
                     self.performance_metric, self.dataset, dataset_api=self.dataset_api
                 )
@@ -164,7 +180,10 @@ class Bananas(MetaOptimizer):
             best_archs = [self.train_data[i].arch for i in best_arch_indices]
             candidates = []
             for arch in best_archs:
-                for _ in range(int(self.num_candidates / len(best_archs) / self.max_mutations)):
+                counter = 0
+                while counter < int(self.num_candidates / len(best_archs) / self.max_mutations):
+
+                    # generate candidate through mutation
                     candidate = arch.clone()
                     for __ in range(int(self.max_mutations)):
                         arch = self.search_space.clone()
@@ -173,10 +192,67 @@ class Bananas(MetaOptimizer):
                             arch.parse()
                         candidate = arch
 
+                    # filter for invalid nb201 graphs (no nodes or edges)
+                    if self.search_space.space_name == "nasbench201": 
+                        converted_arch = convert_n201_arch_to_graph(candidate)
+                        if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                            continue
+
+                    # append valid model (with associated accuracy)
                     model = torch.nn.Module()
                     model.arch = candidate
                     model.arch_hash = candidate.get_hash()
                     candidates.append(model)
+                    counter += 1
+
+        elif self.acq_fn_optimization == 'mutation_and_random':
+            # mutate the k best architectures by x
+            best_arch_indices = np.argsort(ytrain)[-self.num_arches_to_mutate:]
+            best_archs = [self.train_data[i].arch for i in best_arch_indices]
+            candidates = []
+            for arch in best_archs:
+                counter = 0
+                while counter < int(self.num_candidates / 2.0 / len(best_archs) / self.max_mutations):
+
+                    # generate candidate through mutation
+                    candidate = arch.clone()
+                    for __ in range(int(self.max_mutations)):
+                        arch = self.search_space.clone()
+                        arch.mutate(candidate, dataset_api=self.dataset_api)
+                        if self.search_space.instantiate_model == True:
+                            arch.parse()
+                        candidate = arch
+
+                    # filter for invalid nb201 graphs (no nodes or edges)
+                    if self.search_space.space_name == "nasbench201": 
+                        converted_arch = convert_n201_arch_to_graph(candidate)
+                        if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                            continue
+
+                    # append valid model (with associated accuracy)
+                    model = torch.nn.Module()
+                    model.arch = candidate
+                    model.arch_hash = candidate.get_hash()
+                    candidates.append(model)
+                    counter += 1
+
+            # while len(candidates) < int(self.num_candidates / 2.0):
+            while len(candidates) < self.num_candidates:
+
+                # generate candidate through random sampling
+                model = self._sample_new_model()
+
+                # filter for invalid nb201 graphs (no nodes or edges)
+                if self.search_space.space_name == "nasbench201": 
+                    converted_arch = convert_n201_arch_to_graph(model.arch)
+                    if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                        continue
+                
+                # append valid model (with associated accuracy)
+                model.accuracy = model.arch.query(
+                    self.performance_metric, self.dataset, dataset_api=self.dataset_api
+                )
+                candidates.append(model)
 
         else:
             logger.info('{} is not yet supported as a acq fn optimizer'.format(
@@ -244,6 +320,8 @@ class Bananas(MetaOptimizer):
                 model.zc_scores = self.query_zc_scores(model.arch)
 
             values = [acq_fn(model.arch, [{'zero_cost_scores': model.zc_scores}]) for model in candidates]
+        elif self.predictor_type in ['gp_heat', 'gpwl']:
+            values = acq_fn([model.arch for model in candidates]) # speed-up predictions for GPs
         else:
             values = [acq_fn(model.arch) for model in candidates]
 

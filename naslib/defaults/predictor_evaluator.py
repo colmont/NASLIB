@@ -9,12 +9,11 @@ import torch
 from scipy import stats
 from sklearn import metrics
 import math
+import simplejson as json
 
-from naslib.predictors.zerocost import ZeroCost
 from naslib.search_spaces.core.query_metrics import Metric
 from naslib.utils import generate_kfold, cross_validation
-
-from naslib import utils
+from naslib.predictors.gp.gpwl_utils.convert import convert_n201_arch_to_graph
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +49,6 @@ class PredictorEvaluator(object):
         self.num_arches_to_mutate = 5
         self.max_mutation_rate = 3
 
-        # For ZeroCost proxies
-        self.dataloader = None
-
     def adapt_search_space(
         self, search_space, load_labeled, scope=None, dataset_api=None
     ):
@@ -75,9 +71,6 @@ class PredictorEvaluator(object):
             raise NotImplementedError(
                 "This search space is not yet implemented in PredictorEvaluator."
             )
-
-        if isinstance(self.predictor, ZeroCost):
-            self.dataloader, _, _, _, _ = utils.get_train_val_loaders(self.config)
 
     def get_full_arch_info(self, arch):
         """
@@ -148,8 +141,15 @@ class PredictorEvaluator(object):
                 arch.load_labeled_architecture(dataset_api=self.dataset_api)
 
             arch_hash = arch.get_hash()
+            if False: # removing this for consistency, for now
+                continue
+            else:
+                arch_hash_map[arch_hash] = True
 
-            arch_hash_map[arch_hash] = True
+            if self.search_space.space_name == "nasbench201": 
+                converted_arch = convert_n201_arch_to_graph(arch)
+                if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                    continue
 
             accuracy, train_time, info_dict = self.get_full_arch_info(arch)
             xdata.append(arch)
@@ -182,6 +182,12 @@ class PredictorEvaluator(object):
                 continue
             else:
                 arch_hash_map[arch_hash] = True
+
+            if self.search_space.space_name == "nasbench201": 
+                converted_arch = convert_n201_arch_to_graph(arch)
+                if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                    continue
+
             accuracy, train_time, info_dict = self.get_full_arch_info(arch)
             xdata.append(arch)
             ydata.append(accuracy)
@@ -210,6 +216,12 @@ class PredictorEvaluator(object):
                 continue
             else:
                 arch_hash_map[arch_hash] = True
+
+            if self.search_space.space_name == "nasbench201": 
+                converted_arch = convert_n201_arch_to_graph(arch)
+                if len(converted_arch) == 0 or converted_arch.number_of_edges() == 0:
+                    continue
+
             accuracy, train_time, info_dict = self.get_full_arch_info(arch)
             xdata.append(arch)
             ydata.append(accuracy)
@@ -302,11 +314,7 @@ class PredictorEvaluator(object):
         hyperparams = self.predictor.get_hyperparams()
 
         fit_time_end = time.time()
-        if isinstance(self.predictor, ZeroCost):
-            [g.parse() for g in xtest] # parse the graphs because they will be used
-            test_pred = self.predictor.query_batch(xtest, self.dataloader)
-        else:
-            test_pred = self.predictor.query(xtest, test_info)
+        test_pred = self.predictor.query(xtest, test_info)
         query_time_end = time.time()
 
         # If the predictor is an ensemble, take the mean
@@ -547,5 +555,20 @@ class PredictorEvaluator(object):
                         res[key] = int(value)
                     if type(value) == np.float32 or type(value) == np.float64:
                         res[key] = float(value)
+            
+            json.dump(self.results, file, separators=(",", ":"), cls=NumpyEncoder)
 
-            json.dump(self.results, file, separators=(",", ":"))
+
+class NumpyEncoder(json.JSONEncoder):
+            """ Special json encoder for numpy types """
+            def default(self, obj):
+                if isinstance(obj, (np.int_, np.intc, np.intp, np.int8,
+                                    np.int16, np.int32, np.int64, np.uint8,
+                                    np.uint16,np.uint32, np.uint64)):
+                    return int(obj)
+                elif isinstance(obj, (np.float_, np.float16, np.float32,
+                                    np.float64)):
+                    return float(obj)
+                elif isinstance(obj, (np.ndarray,)):
+                    return obj.tolist()
+                return json.JSONEncoder.default(self, obj)
